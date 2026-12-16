@@ -10,6 +10,7 @@ It drives the tools you already have: the `fly` CLI's `--json` output,
 
 | Command | What it does | Changes anything? |
 |---|---|---|
+| `validate` | Checks `estate.toml` parses (unknown keys are errors) and meets the rules below. Offline: for CI on the repo that holds your estate. | No |
 | `plan [APP] [--json]` | Compares three layers: `estate.toml` (intent), each repo's `fly.toml` on GitHub (what the next deploy applies) and the live machines (what runs). Flags any always-on app without a written reason. | No |
 | `cost [--json]` | Monthly cost from live state × the prices in `estate.toml`. Sleeping machines are shown as a range, not guessed. | No |
 | `dns [ZONE]` | Declared records vs what actually resolves. Reports only. | No |
