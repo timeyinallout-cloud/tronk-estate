@@ -1,4 +1,4 @@
-//! tronk-estate: our own estate-as-code for the Fly fleet.
+//! tronk-estate: estate-as-code for Fly.io.
 //!
 //!   tronk-estate plan [APP] [--json]    drift: estate.toml vs fly.toml vs live
 //!   tronk-estate cost [--json]          monthly cost from live state
@@ -7,7 +7,7 @@
 //!   tronk-estate deploy APP [--yes]     backup -> deploy -> health -> drift -> agent stop
 //!
 //! Options: --estate FILE (default ./estate.toml, then $TRONK_ESTATE_FILE,
-//! then ~/tronk-estate/estate.toml); --from DIR reads saved fixtures instead
+//! then $XDG_CONFIG_HOME/tronk-estate/estate.toml, i.e. ~/.config/...); --from DIR reads saved fixtures instead
 //! of calling fly/gh. Exit codes: 0 in step, 2 drift found, 1 error.
 
 mod cost;
@@ -36,7 +36,13 @@ fn estate_path(flag: Option<String>) -> PathBuf {
     if let Some(f) = std::env::var_os("TRONK_ESTATE_FILE") {
         return PathBuf::from(f);
     }
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("tronk-estate/estate.toml")
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+        });
+    config.join("tronk-estate/estate.toml")
 }
 
 fn main() -> ExitCode {

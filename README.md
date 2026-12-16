@@ -26,6 +26,9 @@ reported as clean), `1` error.
     ./target/release/tronk-estate plan
     ./target/release/tronk-estate cost
 
+It reads `--estate FILE` if given, else `./estate.toml`, else
+`$TRONK_ESTATE_FILE`, else `~/.config/tronk-estate/estate.toml`.
+
 You need `fly` (logged in) and, for `fly.toml` checks and `apply --pr`, `gh`
 (logged in). See [`examples/estate.toml`](examples/estate.toml) for every key.
 
