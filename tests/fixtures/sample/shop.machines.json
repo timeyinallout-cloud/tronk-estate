@@ -1,0 +1,28 @@
+[
+ {
+  "id": "148e2d7c912389",
+  "state": "started",
+  "region": "lhr",
+  "config": {
+   "guest": {
+    "cpu_kind": "shared",
+    "cpus": 1,
+    "memory_mb": 512
+   },
+   "services": [
+    {
+     "autostop": false,
+     "autostart": true,
+     "min_machines_running": 1,
+     "internal_port": 8000
+    }
+   ],
+   "mounts": [
+    {
+     "name": "shop_data",
+     "size_gb": 1
+    }
+   ]
+  }
+ }
+]

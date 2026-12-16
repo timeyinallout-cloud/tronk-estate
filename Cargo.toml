@@ -1,0 +1,17 @@
+[package]
+name = "tronk-estate"
+version = "0.1.0"
+edition = "2021"
+description = "Estate-as-code for Fly.io: declare your apps, see drift and cost, deploy safely"
+license = "MIT"
+repository = "https://github.com/timeyinallout-cloud/tronk-estate"
+publish = false
+
+# Deliberately no dependencies: std only. Talks to Fly through the installed
+# `fly` CLI's --json output, GitHub through `gh`, HTTP through `curl`.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

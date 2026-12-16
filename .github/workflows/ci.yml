@@ -1,0 +1,27 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner's preinstalled rustup; no third-party toolchain action.
+      - name: fmt, clippy, test
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: no dependencies
+        # The whole point: std only. Fail if anything sneaks into Cargo.lock.
+        run: |
+          test "$(grep -c '^\[\[package\]\]' Cargo.lock)" -eq 1

@@ -1,0 +1,45 @@
+# Two made-up apps. `blog` is meant to sleep but its config keeps it on:
+# the drift the tests expect plan/apply to catch.
+
+[estate]
+owner = "example-org"
+
+[prices]
+source = "https://docs.fly.io/about/pricing"
+checked = "2026-12-16"
+note = "Fly publishes prices for its cheapest US regions; lhr isn't listed and may cost a little more."
+shared_cpu_month = 2.19            # per shared vCPU, 256 MB included per vCPU
+shared_ram_included_mb = 256
+performance_cpu_month = 33.0       # per performance vCPU, 2 GB included per vCPU
+performance_ram_included_mb = 2048
+extra_ram_gb_month = 6.0
+volume_gb_month = 0.15             # billed while stopped too
+dedicated_ipv4_month = 2.0         # the shared IPv4 is free; we use none
+
+[app.shop]
+repo = "Shop"
+region = "lhr"
+cpu_kind = "shared"
+cpus = 1
+memory_mb = 512
+always_on = true
+why_always_on = "Runs a background job after each request returns; auto-stop could kill it mid-job."
+volumes = ["shop_data:1"]
+secrets = ["SHOP_API_KEYS", "SHOP_RATE_LIMIT_PER_HOUR", "ERROR_REPORTING_DSN"]
+hostnames = ["shop.example.com"]
+health = "https://shop.fly.dev/health"
+backup_workflow = "db-backup.yml"
+
+[app.blog]
+repo = "Blog"
+region = "lhr"
+cpu_kind = "shared"
+cpus = 1
+memory_mb = 512
+always_on = false
+note = "Low traffic; should sleep when idle."
+volumes = ["blog_data:1"]
+secrets = ["UPSTREAM_API_KEY", "SESSION_SECRET", "ERROR_REPORTING_DSN"]
+hostnames = ["blog.example.com"]
+health = "https://blog.fly.dev/v1/health"
+backup_workflow = "db-backup.yml"
