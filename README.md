@@ -39,6 +39,11 @@ You need `fly` (logged in) and, for `fly.toml` checks and `apply --pr`, `gh`
 - **`always_on = true` needs `why_always_on`.** An app that runs all day costs
   money every hour, so it needs a written reason.
 - **Prices carry `source` and `checked`.** Fly changes its prices; re-check them.
+- **Build secrets by source, never value.** `build_secrets = ["gh_token=gh"]`
+  passes `gh auth token` as the BuildKit secret `gh_token` at deploy;
+  `"id=env:VAR"` reads an environment variable instead. No other sources, so
+  estate.toml can't run commands. flyctl takes the value on its command line,
+  so other users on a shared machine could see it in `ps` during the build.
 - **Unknown keys are errors**, so a typo can't silently do nothing.
 
 ## Testing

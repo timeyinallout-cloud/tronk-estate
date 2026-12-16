@@ -37,6 +37,55 @@ pub struct Volume {
     pub size_gb: u32,
 }
 
+/// Where a BuildKit build secret's value comes from at deploy time. Only these
+/// two: estate.toml names a source, it can never run an arbitrary command.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SecretSource {
+    /// The output of `gh auth token` (the logged-in GitHub CLI).
+    Gh,
+    /// An environment variable of the process running `deploy`.
+    Env(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildSecret {
+    /// The id the Dockerfile mounts: `RUN --mount=type=secret,id=<id>`.
+    pub id: String,
+    pub source: SecretSource,
+}
+
+/// Parses `"id=gh"` or `"id=env:VAR"`.
+pub fn parse_build_secret(v: &str) -> Result<BuildSecret, String> {
+    let (id, src) = v
+        .split_once('=')
+        .ok_or_else(|| format!("`{v}` should be \"id=gh\" or \"id=env:VAR\""))?;
+    let (id, src) = (id.trim(), src.trim());
+    let ok_id = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    };
+    if !ok_id(id) {
+        return Err(format!("`{v}`: bad secret id `{id}`"));
+    }
+    let source = if src == "gh" {
+        SecretSource::Gh
+    } else if let Some(var) = src.strip_prefix("env:") {
+        if var.is_empty() || !var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(format!("`{v}`: bad environment variable name `{var}`"));
+        }
+        SecretSource::Env(var.to_string())
+    } else {
+        return Err(format!(
+            "`{v}`: unknown source `{src}` (use \"gh\" or \"env:VAR\")"
+        ));
+    };
+    Ok(BuildSecret {
+        id: id.to_string(),
+        source,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct App {
     pub name: String,
@@ -53,6 +102,8 @@ pub struct App {
     pub hostnames: Vec<String>,
     pub health: String,
     pub backup_workflow: Option<String>,
+    /// BuildKit secrets `deploy` passes as `--build-secret` (names + sources only).
+    pub build_secrets: Vec<BuildSecret>,
     /// Free text for humans; shown by `plan` next to the app.
     #[allow(dead_code)]
     pub note: Option<String>,
@@ -200,6 +251,7 @@ pub fn load(src: &str) -> Result<Estate, String> {
                 "hostnames",
                 "health",
                 "backup_workflow",
+                "build_secrets",
                 "note",
             ],
         )?;
@@ -226,6 +278,14 @@ pub fn load(src: &str) -> Result<Estate, String> {
                 size_gb,
             });
         }
+        let mut build_secrets: Vec<BuildSecret> = Vec::new();
+        for v in opt_strs(&doc, &t, "build_secrets")? {
+            let b = parse_build_secret(&v).map_err(|e| format!("[{t}] build_secrets: {e}"))?;
+            if build_secrets.iter().any(|x| x.id == b.id) {
+                return Err(format!("[{t}] build_secrets: `{}` given twice", b.id));
+            }
+            build_secrets.push(b);
+        }
         let health = req_str(&doc, &t, "health")?;
         if !health.starts_with("https://") {
             return Err(format!("[{t}] health: must be an https:// URL"));
@@ -248,6 +308,7 @@ pub fn load(src: &str) -> Result<Estate, String> {
             hostnames: opt_strs(&doc, &t, "hostnames")?,
             health,
             backup_workflow: opt_str(&doc, &t, "backup_workflow")?,
+            build_secrets,
             note: opt_str(&doc, &t, "note")?,
             name,
         });
@@ -313,6 +374,7 @@ volumes = ["web_data:1"]
 secrets = ["A", "B"]
 health = "https://web.example.test/health"
 backup_workflow = "db-backup.yml"
+build_secrets = ["gh_token=gh", "npm=env:NPM_TOKEN"]
 
 [app.sleepy]
 repo = "Sleepy"
@@ -381,5 +443,40 @@ mod tests {
         assert!(load(&bad).unwrap_err().contains("cpu_kind"));
         let bad = SAMPLE.replace("@ MX", "@ SRV");
         assert!(load(&bad).unwrap_err().contains("not supported"));
+    }
+
+    #[test]
+    fn build_secrets_parse_strictly() {
+        let e = load(SAMPLE).unwrap();
+        assert_eq!(
+            e.app("web").unwrap().build_secrets,
+            vec![
+                BuildSecret {
+                    id: "gh_token".into(),
+                    source: SecretSource::Gh
+                },
+                BuildSecret {
+                    id: "npm".into(),
+                    source: SecretSource::Env("NPM_TOKEN".into())
+                },
+            ]
+        );
+        assert!(e.app("sleepy").unwrap().build_secrets.is_empty());
+        for bad in [
+            "gh_token",
+            "=gh",
+            "a b=gh",
+            "x=env:",
+            "x=env:A-B",
+            "x=cmd:cat ~/.ssh/id_ed25519",
+            "x=$(whoami)",
+        ] {
+            assert!(parse_build_secret(bad).is_err(), "{bad}");
+        }
+        let twice = SAMPLE.replace(
+            "build_secrets = [\"gh_token=gh\", \"npm=env:NPM_TOKEN\"]",
+            "build_secrets = [\"a=gh\", \"a=env:X\"]",
+        );
+        assert!(load(&twice).unwrap_err().contains("given twice"));
     }
 }

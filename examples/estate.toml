@@ -28,6 +28,9 @@ secrets = ["SHOP_API_KEYS", "SHOP_RATE_LIMIT_PER_HOUR", "ERROR_REPORTING_DSN"]
 hostnames = ["shop.example.com"]
 health = "https://shop.fly.dev/health"
 backup_workflow = "db-backup.yml"
+# Optional: BuildKit secrets for `deploy` (the Dockerfile mounts them with
+# RUN --mount=type=secret,id=gh_token). Sources: "gh" or "env:VAR".
+# build_secrets = ["gh_token=gh"]
 
 [app.blog]
 repo = "Blog"

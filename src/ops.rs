@@ -2,7 +2,7 @@
 //! match estate.toml and open a pull request; merging stays a human step) and
 //! `deploy` (backup -> deploy -> health check -> drift check -> stop the Fly agent).
 
-use crate::estate::{App, Estate};
+use crate::estate::{self, App, Estate};
 use crate::live::{self, run, Source};
 use crate::plan;
 use std::path::{Path, PathBuf};
@@ -385,6 +385,50 @@ fn backup(e: &Estate, a: &App, l: &live::LiveApp, log: &mut dyn FnMut(&str)) -> 
     Ok(())
 }
 
+/// Fetches each build secret's value. Values are returned, never logged; an
+/// empty or missing value is an error, so a deploy can't silently build
+/// without its secret. `env` and `gh` are injected for tests.
+pub fn resolve_build_secrets(
+    list: &[estate::BuildSecret],
+    env: &dyn Fn(&str) -> Option<String>,
+    gh: &dyn Fn() -> Result<String, String>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    for b in list {
+        let value = match &b.source {
+            estate::SecretSource::Gh => {
+                gh().map_err(|e| format!("build secret {}: `gh auth token` failed: {e}", b.id))?
+            }
+            estate::SecretSource::Env(var) => env(var).ok_or_else(|| {
+                format!(
+                    "build secret {}: environment variable {var} is not set",
+                    b.id
+                )
+            })?,
+        };
+        let value = value.trim().to_string();
+        if value.is_empty() {
+            return Err(format!(
+                "build secret {}: its source gave an empty value",
+                b.id
+            ));
+        }
+        out.push((b.id.clone(), value));
+    }
+    Ok(out)
+}
+
+fn gh_auth_token() -> Result<String, String> {
+    let out = Command::new("gh")
+        .args(["auth", "token"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    String::from_utf8(out.stdout).map_err(|e| e.to_string())
+}
+
 pub fn deploy(
     e: &Estate,
     src: &dyn Source,
@@ -401,6 +445,12 @@ pub fn deploy(
         a.repo,
         a.health
     );
+    let steps = if a.build_secrets.is_empty() {
+        steps
+    } else {
+        let names: Vec<&str> = a.build_secrets.iter().map(|b| b.id.as_str()).collect();
+        format!("{steps}  (build secrets: {})", names.join(", "))
+    };
     if !yes {
         log(&steps);
         log("dry run: add --yes to do it.");
@@ -422,12 +472,30 @@ pub fn deploy(
     }
     let head = git(&dir, &["log", "-1", "--format=%h %s"])?;
     log(&format!("deploying {} ({})", a.repo, head.trim()));
+    // Before the backup: a missing token should stop the deploy while nothing
+    // has changed yet.
+    let secrets =
+        resolve_build_secrets(&a.build_secrets, &|v| std::env::var(v).ok(), &gh_auth_token)?;
     let before = live::read_app(src, app)?;
     backup(e, a, &before, log)?;
+    let mut args: Vec<String> = ["deploy", "--remote-only", "--ha=false", "-a", app]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    for (id, value) in &secrets {
+        // flyctl takes the value on its command line; on a shared machine
+        // other users' `ps` could see it for the length of the build.
+        args.push("--build-secret".into());
+        args.push(format!("{id}={value}"));
+    }
+    if !secrets.is_empty() {
+        let names: Vec<&str> = secrets.iter().map(|(id, _)| id.as_str()).collect();
+        log(&format!("build secrets: {}", names.join(", ")));
+    }
     let status = Command::new("fly")
         // --ha=false: one machine per app (estate `machines`, SQLite apps); on a
         // first deploy Fly would otherwise create two.
-        .args(["deploy", "--remote-only", "--ha=false", "-a", app])
+        .args(&args)
         .current_dir(&dir)
         .status()
         .map_err(|e| format!("could not run fly deploy: {e}"))?;
@@ -521,5 +589,45 @@ mod tests {
             !d.contains("cpu_kind"),
             "unset cpu_kind already means shared: {d}"
         );
+    }
+
+    #[test]
+    fn build_secrets_resolve_or_refuse() {
+        use crate::estate::{BuildSecret, SecretSource};
+        let list = vec![
+            BuildSecret {
+                id: "gh_token".into(),
+                source: SecretSource::Gh,
+            },
+            BuildSecret {
+                id: "npm".into(),
+                source: SecretSource::Env("NPM_TOKEN".into()),
+            },
+        ];
+        let env = |v: &str| (v == "NPM_TOKEN").then(|| "n-value\n".to_string());
+        let gh = || Ok("g-value\n".to_string());
+        assert_eq!(
+            resolve_build_secrets(&list, &env, &gh).unwrap(),
+            vec![
+                ("gh_token".to_string(), "g-value".to_string()),
+                ("npm".to_string(), "n-value".to_string())
+            ]
+        );
+        let no_env = |_: &str| None;
+        let err = resolve_build_secrets(&list, &no_env, &gh).unwrap_err();
+        assert!(err.contains("NPM_TOKEN is not set"), "{err}");
+        let empty_gh = || Ok("  \n".to_string());
+        assert!(resolve_build_secrets(&list, &env, &empty_gh)
+            .unwrap_err()
+            .contains("empty value"));
+        let bad_gh = || Err("not logged in".to_string());
+        assert!(resolve_build_secrets(&list, &env, &bad_gh)
+            .unwrap_err()
+            .contains("not logged in"));
+        // Errors name the secret, never a value.
+        assert!(!err.contains("value"));
+        assert!(resolve_build_secrets(&[], &no_env, &bad_gh)
+            .unwrap()
+            .is_empty());
     }
 }
