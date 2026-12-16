@@ -1,5 +1,6 @@
-//! tronk-estate: our own estate-as-code for the Fly fleet.
+//! tronk-estate: estate-as-code for Fly.io.
 //!
+//!   tronk-estate validate               estate.toml parses and meets policy (offline)
 //!   tronk-estate plan [APP] [--json]    drift: estate.toml vs fly.toml vs live
 //!   tronk-estate cost [--json]          monthly cost from live state
 //!   tronk-estate dns [ZONE]             declared DNS records vs what resolves
@@ -7,7 +8,7 @@
 //!   tronk-estate deploy APP [--yes]     backup -> deploy -> health -> drift -> agent stop
 //!
 //! Options: --estate FILE (default ./estate.toml, then $TRONK_ESTATE_FILE,
-//! then ~/tronk-estate/estate.toml); --from DIR reads saved fixtures instead
+//! then $XDG_CONFIG_HOME/tronk-estate/estate.toml, i.e. ~/.config/...); --from DIR reads saved fixtures instead
 //! of calling fly/gh. Exit codes: 0 in step, 2 drift found, 1 error.
 
 mod cost;
@@ -23,7 +24,7 @@ use json::Value;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "usage: tronk-estate [--estate FILE] [--from DIR] <plan [APP] [--json] | cost [--json] | dns [ZONE] | apply APP [--pr] | deploy APP [--yes]>";
+const HELP: &str = "usage: tronk-estate [--estate FILE] [--from DIR] <validate | plan [APP] [--json] | cost [--json] | dns [ZONE] | apply APP [--pr] | deploy APP [--yes]>";
 
 fn estate_path(flag: Option<String>) -> PathBuf {
     if let Some(f) = flag {
@@ -36,7 +37,13 @@ fn estate_path(flag: Option<String>) -> PathBuf {
     if let Some(f) = std::env::var_os("TRONK_ESTATE_FILE") {
         return PathBuf::from(f);
     }
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("tronk-estate/estate.toml")
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+        });
+    config.join("tronk-estate/estate.toml")
 }
 
 fn main() -> ExitCode {
@@ -85,6 +92,31 @@ fn real_main() -> Result<u8, String> {
     let path = estate_path(estate_flag);
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let e = estate::load(&text).map_err(|err| format!("{}: {err}", path.display()))?;
+
+    // Offline: the file parses (unknown keys are errors) and meets policy.
+    // For CI on the repo that holds estate.toml; never touches Fly.
+    if args[0] == "validate" {
+        if args.len() > 1 {
+            return Err(format!("validate takes no arguments\n{HELP}"));
+        }
+        let findings: Vec<_> = e.apps.iter().flat_map(plan::check_policy).collect();
+        for f in &findings {
+            println!(
+                "  POLICY {}: {}: want {}, have {}",
+                f.app, f.field, f.want, f.have
+            );
+        }
+        if findings.is_empty() {
+            println!(
+                "{}: ok ({} apps, {} DNS zones)",
+                path.display(),
+                e.apps.len(),
+                e.dns.len()
+            );
+            return Ok(0);
+        }
+        return Ok(2);
+    }
 
     let cli = live::Cli;
     let fixtures = from.map(|d| live::Fixtures(PathBuf::from(d)));
