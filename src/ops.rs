@@ -373,16 +373,31 @@ fn backup(e: &Estate, a: &App, l: &live::LiveApp, log: &mut dyn FnMut(&str)) -> 
     }
     // Every attached volume also gets a Fly snapshot (cheap: first 10 GB free).
     for v in &l.volumes {
-        run(
+        let result = run(
             "fly",
             &["volumes", "snapshots", "create", &v.id, "-a", &a.name],
-        )?;
-        log(&format!(
-            "backup: snapshot requested for {} ({})",
-            v.name, v.id
-        ));
+        );
+        log(&snapshot_outcome(&v.name, &v.id, result)?);
     }
     Ok(())
+}
+
+/// A brand-new app's volume has never been attached to a machine, and Fly
+/// refuses to snapshot it ("uninitialized volume"). It holds no data yet, so
+/// there is nothing to lose: that case is reported and the deploy goes on.
+/// Every other snapshot failure still stops the deploy.
+pub fn snapshot_outcome(
+    name: &str,
+    id: &str,
+    result: Result<String, String>,
+) -> Result<String, String> {
+    match result {
+        Ok(_) => Ok(format!("backup: snapshot requested for {name} ({id})")),
+        Err(e) if e.contains("uninitialized volume") => Ok(format!(
+            "backup: {name} ({id}) has never been attached, so it holds no data yet; no snapshot needed"
+        )),
+        Err(e) => Err(e),
+    }
 }
 
 /// Fetches each build secret's value. Values are returned, never logged; an
@@ -524,6 +539,20 @@ pub fn deploy(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn snapshot_of_a_never_attached_volume_is_not_an_error() {
+        let fly = Err("`fly volumes snapshots create vol_1 -a x` failed: Error: \
+                       unable to perform backup against uninitialized volume"
+            .to_string());
+        let msg = super::snapshot_outcome("data", "vol_1", fly).unwrap();
+        assert!(msg.contains("never been attached"));
+        assert!(super::snapshot_outcome("data", "vol_1", Ok(String::new()))
+            .unwrap()
+            .contains("snapshot requested"));
+        let other = Err("`fly ...` failed: Error: unauthorized".to_string());
+        assert!(super::snapshot_outcome("data", "vol_1", other).is_err());
+    }
+
     use super::*;
     use crate::estate;
 
